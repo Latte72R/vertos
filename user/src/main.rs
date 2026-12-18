@@ -30,6 +30,9 @@ const HISTORY_MAX: usize = 8;
 const PROCESS_SLOTS: usize = 8;
 
 fn syscall(number: usize, arg0: usize, arg1: usize) -> isize {
+    // a0: 第1引数, 戻り値
+    // a1: 第2引数
+    // a7: syscall番号
     let result: isize;
     unsafe {
         asm!(

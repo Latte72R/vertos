@@ -29,7 +29,6 @@ pub fn getchar() -> Option<u8> {
     (value >= 0).then_some(value as u8)
 }
 
-#[allow(dead_code)]
 pub fn shutdown(success: bool) -> ! {
     const SBI_SYSTEM_RESET_EID: usize = 0x53525354;
     const SBI_SYSTEM_RESET_FID: usize = 0;

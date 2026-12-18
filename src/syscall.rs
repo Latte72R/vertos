@@ -24,6 +24,9 @@ const EXIT_SIGKILL: isize = 137;
 const ERROR: usize = usize::MAX;
 
 pub fn handle(frame: &mut TrapFrame) {
+    // a0: 第1引数, 戻り値
+    // a1: 第2引数
+    // a7: syscall番号
     match frame.a7 {
         SYS_PUTCHAR => {
             crate::platform::putchar(frame.a0 as u8);
