@@ -12,6 +12,8 @@ jobs:
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      OBJCOPY: llvm-objcopy-22
     defaults:
       run:
         shell: bash
@@ -29,7 +31,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends qemu-system-misc device-tree-compiler clang-22 lld-22 llvm-22
 
       - name: Build OpenSBI and kernel
-        run: make -j"$(nproc)" opensbi build OBJCOPY=llvm-objcopy-22
+        run: make -j"$(nproc)" opensbi build
 
       - name: Run kernel tests
         run: |

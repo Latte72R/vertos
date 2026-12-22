@@ -48,6 +48,7 @@ build: $(KERNEL_BIN) ## Build the kernel and its raw binary
 
 opensbi: ## Build OpenSBI firmware for QEMU virt
 	@test -f third_party/opensbi/Makefile || { echo "Run git submodule update --init --recursive" >&2; exit 1; }
+	@mkdir -p target
 	$(MAKE) -C third_party/opensbi O="$(CURDIR)/target/opensbi-rv64imac" PLATFORM=generic \
 		LLVM=-22 CC="$(CURDIR)/tools/opensbi-clang" PLATFORM_RISCV_XLEN=64 \
 		PLATFORM_RISCV_ISA=rv64imac_zicsr_zifencei PLATFORM_RISCV_ABI=lp64 \
