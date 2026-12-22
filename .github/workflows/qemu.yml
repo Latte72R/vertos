@@ -1,0 +1,42 @@
+name: QEMU
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      OBJCOPY: llvm-objcopy-22
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: true
+          persist-credentials: false
+
+      - name: Install QEMU and LLVM 22
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/keyrings/llvm.asc >/dev/null
+          echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main' | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends qemu-system-misc device-tree-compiler clang-22 lld-22 llvm-22
+
+      - name: Build OpenSBI and kernel
+        run: make -j"$(nproc)" opensbi build
+
+      - name: Run kernel tests
+        run: |
+          timeout 120s make test | tee kernel.log
+          grep -E '^Completed [1-9][0-9]* tests!' kernel.log
+
+      - name: Run shell and job control tests
+        run: make test-shell
