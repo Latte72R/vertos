@@ -87,6 +87,8 @@ def main() -> int:
 
     test = ShellTest(sys.argv[1])
     try:
+        test.read_until(b"OpenSBI v1.9\r\n")
+        test.read_until(b"Boot HART Base ISA          : rv64imac\r\n")
         test.read_until(b"vertos> ")
         test.send(b"echo cancelled\x03", b"^C\r\r\nvertos> ")
         test.command("help", b"arrow keys edit input and history")
