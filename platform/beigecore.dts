@@ -8,7 +8,6 @@
 
     chosen {
         stdout-path = "/soc/serial@10000000";
-        bootargs = "console=ttyS0,115200 earlycon=uart8250,mmio,0x10000000 rdinit=/bin/sh";
     };
 
     cpus {
@@ -33,7 +32,7 @@
 
     memory@80000000 {
         device_type = "memory";
-        reg = <0x0 0x80000000 0x0 0x04000000>;
+        reg = <0x0 0x80000000 0x0 0x00800000>;
     };
 
     soc {

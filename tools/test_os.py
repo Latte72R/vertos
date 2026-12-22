@@ -12,6 +12,8 @@ class BeigecoreTest:
         self.output = bytearray()
         self.process = subprocess.Popen(
             [simulator, rom, ram],
+            # The simulator only sets O_NONBLOCK itself when stdin is a terminal.
+            preexec_fn=lambda: os.set_blocking(0, False),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,

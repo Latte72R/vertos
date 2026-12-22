@@ -11,8 +11,10 @@ OpenSBI上のS-modeカーネルと，U-modeで動く対話シェルを実装し�
 
 ## 必要なツール
 
-- [Rust](https://www.rust-lang.org/tools/install)
-- [QEMU](https://www.qemu.org/)（`qemu-system-riscv64`）
+- [Rustup](https://www.rust-lang.org/tools/install)
+- GNU Make，Clang 22，LLD 22，LLVM 22
+- Python 3，Device Tree Compiler（`dtc`）
+- [QEMU](https://www.qemu.org/)
 
 ## 使い方
 
@@ -22,14 +24,26 @@ OpenSBI上のS-modeカーネルと，U-modeで動く対話シェルを実装し�
 git submodule update --init --recursive
 ```
 
-カーネルのビルドとQEMUでの実行には，それぞれ次のコマンドを使用します．
+### beigecore での起動
+
+`vertos`と`beigecore`を同じ親ディレクトリに配置し，beigecoreの開発環境で実行します．
+`run-os`はvertosのカーネルと`platform/beigecore.dts`をOpenSBIの`fw_payload.bin`に組み込み，
+Verilatorで起動します．
+
+```sh
+make -C ../beigecore run-os
+```
+
+### QEMU での起動とテスト
 
 ```sh
 make build  # カーネルをビルド
-make run    # ビルドしたカーネルをQEMUで実行
+make run    # カーネルとOpenSBIをビルドしてQEMUで実行
 ```
 
-そのほか，ソースコードの整形や検査もMakefileから実行できます．
+### その他
+
+ソースコードの整形や検査もMakefileから実行できます．
 
 ```sh
 make fmt    # Rustソースを整形

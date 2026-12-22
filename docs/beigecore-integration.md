@@ -3,8 +3,8 @@
 この文書は、vertos を OpenSBI 上の S-mode カーネルとして動かし、beigecore の
 Verilator シミュレータから操作できる状態までの OS 設計を定める。
 
-CPU、SoC、OpenSBI、メモリマップの設計は beigecore リポジトリの
-`docs/vertos-integration.md` を正本とする。
+CPU と SoC の仕様は beigecore の `src/eei.veryl`、`src/csrunit.veryl`、`src/top.veryl` を、
+OpenSBI のビルドと配置は同リポジトリの `Makefile` の `OPENSBI_ARGS` を基準とする。
 
 ## 方針
 

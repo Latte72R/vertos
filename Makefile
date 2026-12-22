@@ -5,7 +5,6 @@ PROFILE ?= release
 KERNEL := target/$(TARGET)/$(PROFILE)/$(PROJECT)
 KERNEL_BIN := $(KERNEL).bin
 LINKER_SCRIPT := linker/kernel.ld
-RUSTFLAGS := -C link-arg=-T$(LINKER_SCRIPT)
 
 USER_ELF := target/$(TARGET)/release/shell
 USER_BIN := target/$(TARGET)/release/shell.bin
@@ -13,14 +12,14 @@ USER_LINKER_SCRIPT := user/linker/user.ld
 USER_RUSTFLAGS := -C link-arg=-T$(USER_LINKER_SCRIPT) -C relocation-model=static
 OBJCOPY ?= llvm-objcopy
 
-KERNEL_SOURCES := Makefile Cargo.toml Cargo.lock rust-toolchain.toml $(LINKER_SCRIPT) \
+KERNEL_SOURCES := Makefile .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml $(LINKER_SCRIPT) \
 	$(wildcard src/*.rs src/arch/*.rs src/memory/*.rs src/platform/*.rs boot/*.S)
-USER_SOURCES := Makefile user/Cargo.toml user/Cargo.lock $(USER_LINKER_SCRIPT) \
+USER_SOURCES := Makefile .cargo/config.toml rust-toolchain.toml Cargo.toml Cargo.lock user/Cargo.toml $(USER_LINKER_SCRIPT) \
 	$(wildcard user/src/*.rs user/boot/*.S)
 
 .DEFAULT_GOAL := help
 
-.PHONY: help fmt check build user run test test-shell clean
+.PHONY: help fmt check build user opensbi run test test-shell clean
 
 help: ## Show help
 	@awk 'BEGIN {FS = ":.*?## "}; /^[a-zA-Z_-]+:.*?## / {printf "\033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -29,10 +28,10 @@ fmt: ## Format Rust sources
 	cargo fmt --all
 
 check: $(USER_BIN) ## Check the kernel without building
-	RUSTFLAGS="$(RUSTFLAGS)" cargo check --target $(TARGET)
+	+cargo check --target $(TARGET)
 
 $(USER_ELF): $(USER_SOURCES)
-	RUSTFLAGS="$(USER_RUSTFLAGS)" cargo build -p shell --target $(TARGET) --release
+	+RUSTFLAGS="$(USER_RUSTFLAGS)" cargo build -p shell --target $(TARGET) --release
 
 $(USER_BIN): $(USER_ELF)
 	$(OBJCOPY) -O binary $< $@
@@ -40,22 +39,27 @@ $(USER_BIN): $(USER_ELF)
 user: $(USER_BIN) ## Build the embedded U-mode program
 
 $(KERNEL): $(KERNEL_SOURCES) $(USER_BIN)
-	RUSTFLAGS="$(RUSTFLAGS)" cargo build --target $(TARGET) --$(PROFILE)
+	+cargo build --target $(TARGET) --$(PROFILE)
 
 $(KERNEL_BIN): $(KERNEL)
 	$(OBJCOPY) -O binary $< $@
 
 build: $(KERNEL_BIN) ## Build the kernel and its raw binary
 
-run: build ## Run the kernel with QEMU
+opensbi: ## Build OpenSBI firmware for QEMU virt
+	@test -f third_party/opensbi/Makefile || { echo "Run git submodule update --init --recursive" >&2; exit 1; }
+	$(MAKE) -C third_party/opensbi O="$(CURDIR)/target/opensbi-rv64imac" PLATFORM=generic \
+		LLVM=-22 CC="$(CURDIR)/tools/opensbi-clang" PLATFORM_RISCV_XLEN=64 \
+		PLATFORM_RISCV_ISA=rv64imac_zicsr_zifencei PLATFORM_RISCV_ABI=lp64 \
+		FW_PAYLOAD=n FW_JUMP=n
+
+run: build opensbi ## Run the kernel with QEMU
 	./scripts/run.sh $(KERNEL)
 
-test: $(USER_BIN) ## Run kernel tests with QEMU
-	RUSTFLAGS="$(RUSTFLAGS)" \
-	CARGO_TARGET_RISCV64IMAC_UNKNOWN_NONE_ELF_RUNNER=./scripts/run.sh \
-	cargo test --target $(TARGET) --lib
+test: $(USER_BIN) opensbi ## Run kernel tests with QEMU
+	+cargo test --target $(TARGET) --lib
 
-test-shell: build ## Exercise the U-mode shell with scripted QEMU input
+test-shell: build opensbi ## Exercise the U-mode shell with scripted QEMU input
 	python3 scripts/test_shell.py $(KERNEL)
 
 clean: ## Remove build artifacts
