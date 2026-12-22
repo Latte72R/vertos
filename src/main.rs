@@ -12,11 +12,13 @@ extern "C" fn rust_main() -> ! {
     vertos::user_image::load();
     let shell_pid =
         vertos::process::create_user_process(0).expect("failed to create user shell process");
-    vertos::info!("starting U-mode shell as PID {shell_pid}");
 
+    vertos::info!("starting U-mode shell as PID {shell_pid}");
     vertos::process::yield_process();
 
     loop {
-        vertos::process::yield_process();
+        unsafe {
+            core::arch::asm!("wfi");
+        }
     }
 }

@@ -1,3 +1,3 @@
 mod sbi;
 
-pub use sbi::{getchar, putchar, shutdown};
+pub use sbi::{getchar, putchar, set_timer, shutdown};

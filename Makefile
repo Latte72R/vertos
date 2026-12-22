@@ -22,7 +22,7 @@ USER_SOURCES := Makefile .cargo/config.toml rust-toolchain.toml Cargo.toml Cargo
 .PHONY: help fmt check build user opensbi run test test-shell clean
 
 help: ## Show help
-	@awk 'BEGIN {FS = ":.*?## "}; /^[a-zA-Z_-]+:.*?## / {printf "\033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*?## "}; /^[a-zA-Z0-9_-]+:.*?## / {printf "\033[36m%-10s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 fmt: ## Format Rust sources
 	cargo fmt --all
@@ -62,6 +62,10 @@ test: $(USER_BIN) opensbi ## Run kernel tests with QEMU
 
 test-shell: build opensbi ## Exercise the U-mode shell with scripted QEMU input
 	python3 scripts/test_shell.py $(KERNEL)
+
+.PHONY: addr2line
+addr2line: ## Resolve an address to source lines (specify ADDR=0x...)
+	riscv64-unknown-elf-addr2line -i -e $(KERNEL) $(ADDR)
 
 clean: ## Remove build artifacts
 	cargo clean

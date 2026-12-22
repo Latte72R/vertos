@@ -3,6 +3,10 @@ name = "shell"
 version = "0.1.0"
 edition = "2024"
 
+[profile.release]
+panic = "abort"
+debug = "line-tables-only"
+
 [[bin]]
 name = "shell"
 path = "src/main.rs"

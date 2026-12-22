@@ -23,4 +23,5 @@ pub fn init_basic_runtime() {
         crate::memory::ALLOCATOR.init();
     }
     crate::process::init();
+    crate::arch::timer::init();
 }
