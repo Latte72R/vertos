@@ -100,6 +100,48 @@ pub fn read_satp() -> usize {
     value
 }
 
+#[inline]
+pub fn read_time() -> usize {
+    let value: usize;
+
+    unsafe {
+        core::arch::asm!(
+            "csrr {value}, time",
+            value = out(reg) value,
+        );
+    }
+
+    value
+}
+
+#[inline]
+pub fn read_sstatus() -> usize {
+    let value: usize;
+
+    unsafe {
+        core::arch::asm!(
+            "csrr {value}, sstatus",
+            value = out(reg) value,
+        );
+    }
+
+    value
+}
+
+pub const SSTATUS_SPP: usize = 1 << 8;
+
+#[inline]
+pub fn enable_timer_interrupt() {
+    const SIE_STIE: usize = 1 << 5;
+
+    unsafe {
+        core::arch::asm!(
+            "csrs sie, {mask}",
+            mask = in(reg) SIE_STIE,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

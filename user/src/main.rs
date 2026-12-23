@@ -2,7 +2,11 @@
 #![no_main]
 
 use core::arch::{asm, global_asm};
+use core::fmt::Write;
 use core::panic::PanicInfo;
+use print::PrintBuffer;
+
+mod print;
 
 global_asm!(include_str!("../boot/entry.S"));
 
@@ -15,6 +19,7 @@ const SYS_WAIT: usize = 5;
 const SYS_PROC_INFO: usize = 6;
 const SYS_SHUTDOWN: usize = 7;
 const SYS_PROCESS_CONTROL: usize = 8;
+const SYS_WRITE: usize = 9;
 
 const PROGRAM_WORKERS: usize = 1;
 const PROGRAM_YES: usize = 2;
@@ -45,34 +50,19 @@ fn syscall(number: usize, arg0: usize, arg1: usize) -> isize {
     result
 }
 
+fn exit(code: usize) -> ! {
+    unsafe {
+        asm!(
+            "ecall",
+            in("a0") code,
+            in("a7") SYS_EXIT,
+            options(noreturn),
+        );
+    }
+}
+
 fn putchar(ch: u8) {
     let _ = syscall(SYS_PUTCHAR, ch as usize, 0);
-}
-
-fn print(text: &str) {
-    for byte in text.bytes() {
-        putchar(byte);
-    }
-}
-
-fn print_number(mut value: usize) {
-    let mut digits = [0u8; 20];
-    let mut length = 0;
-
-    if value == 0 {
-        putchar(b'0');
-        return;
-    }
-
-    while value != 0 {
-        digits[length] = b'0' + (value % 10) as u8;
-        length += 1;
-        value /= 10;
-    }
-
-    for digit in digits[..length].iter().rev() {
-        putchar(*digit);
-    }
 }
 
 fn yield_process() {
@@ -258,20 +248,20 @@ fn wait_for_input() -> u8 {
         if let Some(ch) = getchar() {
             return ch;
         }
-        yield_process();
     }
 }
 
-fn move_cursor_left(count: usize) {
-    for _ in 0..count {
-        print("\x1b[D");
+fn redraw(left: usize, text: &[u8], padding: usize, back: usize) {
+    let mut out = PrintBuffer::new();
+    if left != 0 {
+        write!(out, "\x1b[{}D", left).unwrap();
     }
-}
-
-fn move_cursor_right(count: usize) {
-    for _ in 0..count {
-        print("\x1b[C");
+    out.push_bytes(text).unwrap();
+    out.push_bytes(&[b' '; LINE_MAX][..padding]).unwrap();
+    if back != 0 {
+        write!(out, "\x1b[{}D", back).unwrap();
     }
+    out.flush();
 }
 
 fn replace_line(
@@ -280,20 +270,11 @@ fn replace_line(
     cursor: &mut usize,
     replacement: &[u8],
 ) {
-    let old_length = *length;
-    move_cursor_left(*cursor);
-
+    let padding = length.saturating_sub(replacement.len());
+    redraw(*cursor, replacement, padding, padding);
     buffer[..replacement.len()].copy_from_slice(replacement);
     *length = replacement.len();
     *cursor = *length;
-
-    for byte in replacement {
-        putchar(*byte);
-    }
-    for _ in replacement.len()..old_length {
-        putchar(b' ');
-    }
-    move_cursor_left(old_length.saturating_sub(replacement.len()));
 }
 
 fn read_line(buffer: &mut [u8; LINE_MAX], history: &CommandHistory) -> ReadLineResult {
@@ -309,39 +290,30 @@ fn read_line(buffer: &mut [u8; LINE_MAX], history: &CommandHistory) -> ReadLineR
 
         match ch {
             b'\r' | b'\n' => {
-                print("\r\n");
+                println!();
                 return ReadLineResult::Line(length);
             }
             CTRL_C => {
-                move_cursor_right(length - cursor);
-                print("^C\r\n");
+                if cursor < length {
+                    println!("\x1b[{}C^C", length - cursor);
+                } else {
+                    println!("^C");
+                }
                 return ReadLineResult::Cancelled;
             }
             0x08 | 0x7f if cursor != 0 => {
                 browsing_history = false;
-                move_cursor_left(1);
-                for index in cursor..length {
-                    buffer[index - 1] = buffer[index];
-                }
+                buffer.copy_within(cursor..length, cursor - 1);
                 length -= 1;
                 cursor -= 1;
-                for byte in &buffer[cursor..length] {
-                    putchar(*byte);
-                }
-                putchar(b' ');
-                move_cursor_left(length - cursor + 1);
+                redraw(1, &buffer[cursor..length], 1, length - cursor + 1);
             }
             0x20..=0x7e if length < buffer.len() => {
                 browsing_history = false;
-                for index in (cursor..length).rev() {
-                    buffer[index + 1] = buffer[index];
-                }
+                buffer.copy_within(cursor..length, cursor + 1);
                 buffer[cursor] = ch;
                 length += 1;
-                for byte in &buffer[cursor..length] {
-                    putchar(*byte);
-                }
-                move_cursor_left(length - cursor - 1);
+                redraw(0, &buffer[cursor..length], 0, length - cursor - 1);
                 cursor += 1;
             }
             0x1b if wait_for_input() == b'[' => match wait_for_input() {
@@ -368,11 +340,11 @@ fn read_line(buffer: &mut [u8; LINE_MAX], history: &CommandHistory) -> ReadLineR
                     }
                 }
                 b'C' if cursor < length => {
-                    move_cursor_right(1);
+                    print!("\x1b[C");
                     cursor += 1;
                 }
                 b'D' if cursor != 0 => {
-                    move_cursor_left(1);
+                    print!("\x1b[D");
                     cursor -= 1;
                 }
                 _ => {}
@@ -383,48 +355,33 @@ fn read_line(buffer: &mut [u8; LINE_MAX], history: &CommandHistory) -> ReadLineR
 }
 
 fn command_ps() {
-    print("PID  PPID STATE\r\n");
+    println!("PID  PPID STATE");
     for slot in 0..PROCESS_SLOTS {
         let Some(info) = process_info(slot) else {
             continue;
         };
 
-        print_number(info.pid);
-        print("    ");
-        if info.parent < 0 {
-            print("-");
-        } else {
-            print_number(info.parent as usize);
-        }
-        print("    ");
-        print(match info.state {
+        let state = match info.state {
             0 => "idle",
             1 => "runnable",
             2 => "exited",
             3 => "stopped",
             _ => "?",
-        });
-        print("\r\n");
+        };
+        if info.parent < 0 {
+            println!("{:<5}{:<5}{}", info.pid, "-", state);
+        } else {
+            println!("{:<5}{:<5}{}", info.pid, info.parent, state);
+        }
     }
 }
 
 fn report_exit(pid: usize, code: isize) {
-    print("[");
-    print_number(pid);
     match code {
-        130 => print("] interrupted\r\n"),
-        137 => print("] killed\r\n"),
-        143 => print("] terminated\r\n"),
-        _ => {
-            print("] exited ");
-            if code < 0 {
-                putchar(b'-');
-                print_number(code.unsigned_abs());
-            } else {
-                print_number(code as usize);
-            }
-            print("\r\n");
-        }
+        130 => println!("[{}] interrupted", pid),
+        137 => println!("[{}] killed", pid),
+        143 => println!("[{}] terminated", pid),
+        _ => println!("[{}] exited {}", pid, code),
     }
 }
 
@@ -450,15 +407,12 @@ fn remaining_job(job: Job, active: &[bool; 2]) -> Option<Job> {
     (count != 0).then_some(Job { pids, count })
 }
 
-fn print_job(job: Job) {
-    print("[");
-    for (index, pid) in job.pids[..job.count].iter().enumerate() {
-        if index != 0 {
-            print(",");
-        }
-        print_number(*pid);
+fn print_job(job: Job, status: &str) {
+    if job.count == 1 {
+        println!("[{}] {}", job.pids[0], status);
+    } else {
+        println!("[{},{}] {}", job.pids[0], job.pids[1], status);
     }
-    print("]");
 }
 
 fn foreground(job: Job, last_job: &mut Option<Job>) {
@@ -481,7 +435,7 @@ fn foreground(job: Job, last_job: &mut Option<Job>) {
                 }
                 WaitResult::Error => {
                     active[index] = false;
-                    print("not a child process\r\n");
+                    println!("not a child process");
                 }
             }
         }
@@ -493,33 +447,30 @@ fn foreground(job: Job, last_job: &mut Option<Job>) {
 
         if all_stopped {
             *last_job = Some(remaining);
-            print_job(remaining);
-            print(" stopped\r\n");
+            print_job(remaining, "stopped");
             return;
         }
 
         match getchar() {
             Some(CTRL_C) => {
-                print("^C\r\n");
+                println!("^C");
                 if !control_job(job, &active, PROCESS_INTERRUPT) {
-                    print("failed to interrupt process\r\n");
+                    println!("failed to interrupt process");
                     return;
                 }
             }
             Some(CTRL_Z) => {
-                print("^Z\r\n");
+                println!("^Z");
                 if control_job(job, &active, PROCESS_STOP) {
                     *last_job = Some(remaining);
-                    print_job(remaining);
-                    print(" stopped\r\n");
+                    print_job(remaining, "stopped");
                 } else {
-                    print("failed to stop process\r\n");
+                    println!("failed to stop process");
                 }
                 return;
             }
             _ => {}
         }
-        yield_process();
     }
 }
 
@@ -532,16 +483,12 @@ fn start_job(
 ) {
     let pid = spawn_process(program, argument);
     if pid < 0 {
-        print("failed to spawn process\r\n");
+        println!("failed to spawn process");
         return;
     }
 
     let pid = pid as usize;
-    print("[");
-    print_number(pid);
-    print("] running ");
-    print(name);
-    print("\r\n");
+    println!("[{}] running {}", pid, name);
     let job = Job::single(pid);
     *last_job = Some(job);
 
@@ -561,13 +508,12 @@ fn start_workers(background: bool, last_job: &mut Option<Job>) {
                 let _ = wait_process(pid);
             }
         }
-        print("failed to spawn workers\r\n");
+        println!("failed to spawn workers");
         return;
     }
 
     let job = Job::pair(first as usize, second as usize);
-    print_job(job);
-    print(" running workers\r\n");
+    print_job(job, "running workers");
     *last_job = Some(job);
 
     if !background {
@@ -580,9 +526,7 @@ fn wait_for_pid(pid: usize, last_job: &mut Option<Job>) {
         match wait_process(pid) {
             WaitResult::Running => yield_process(),
             WaitResult::Stopped => {
-                print("PID ");
-                print_number(pid);
-                print(" is stopped\r\n");
+                println!("PID {} is stopped", pid);
                 return;
             }
             WaitResult::Exited(code) => {
@@ -596,7 +540,7 @@ fn wait_for_pid(pid: usize, last_job: &mut Option<Job>) {
                 if let Some(job) = *last_job {
                     *last_job = job.without(pid);
                 }
-                print("not a child process\r\n");
+                println!("not a child process");
                 return;
             }
         }
@@ -606,7 +550,7 @@ fn wait_for_pid(pid: usize, last_job: &mut Option<Job>) {
 fn command_wait(argument: &[u8], last_job: &mut Option<Job>) {
     if !argument.is_empty() {
         let Some(pid) = parse_number(argument) else {
-            print("usage: wait [pid]\r\n");
+            println!("usage: wait [pid]");
             return;
         };
         wait_for_pid(pid, last_job);
@@ -641,19 +585,16 @@ fn command_jobs() {
         }
 
         found = true;
-        print("[");
-        print_number(info.pid);
-        print("] ");
-        print(match info.state {
+        let state = match info.state {
             1 => "running",
             2 => "exited",
             3 => "stopped",
             _ => "?",
-        });
-        print("\r\n");
+        };
+        println!("[{}] {}", info.pid, state);
     }
     if !found {
-        print("no jobs\r\n");
+        println!("no jobs");
     }
 }
 
@@ -665,8 +606,7 @@ fn selected_job(argument: &[u8], last_job: Option<Job>, usage: &str) -> Option<J
     };
 
     if job.is_none() {
-        print(usage);
-        print("\r\n");
+        println!("{}", usage);
     }
     job
 }
@@ -677,11 +617,10 @@ fn command_fg(argument: &[u8], last_job: &mut Option<Job>) {
     };
     let active = [true; 2];
     if !control_job(job, &active, PROCESS_CONTINUE) {
-        print("failed to continue process\r\n");
+        println!("failed to continue process");
         return;
     }
-    print_job(job);
-    print(" foreground\r\n");
+    print_job(job, "foreground");
     foreground(job, last_job);
 }
 
@@ -692,10 +631,9 @@ fn command_bg(argument: &[u8], last_job: &mut Option<Job>) {
     let active = [true; 2];
     if control_job(job, &active, PROCESS_CONTINUE) {
         *last_job = Some(job);
-        print_job(job);
-        print(" running\r\n");
+        print_job(job, "running");
     } else {
-        print("failed to continue process\r\n");
+        println!("failed to continue process");
     }
 }
 
@@ -713,36 +651,30 @@ fn command_kill(argument: &[u8], last_job: &mut Option<Job>) {
         (PROCESS_TERMINATE, argument)
     };
     let Some(pid) = parse_number(pid_bytes) else {
-        print("usage: kill [-9|-KILL|-STOP|-CONT] <pid>\r\n");
+        println!("usage: kill [-9|-KILL|-STOP|-CONT] <pid>");
         return;
     };
 
     if !control_process(pid, control) {
-        print("failed to control process\r\n");
+        println!("failed to control process");
         return;
     }
 
     if control == PROCESS_STOP {
         *last_job = Some(Job::single(pid));
-        print("[");
-        print_number(pid);
-        print("] stopped\r\n");
+        println!("[{}] stopped", pid);
     } else if control == PROCESS_CONTINUE {
         *last_job = Some(Job::single(pid));
-        print("[");
-        print_number(pid);
-        print("] running\r\n");
+        println!("[{}] running", pid);
     } else {
         if let Some(job) = *last_job {
             *last_job = job.without(pid);
         }
         let _ = wait_process(pid);
-        print("[");
-        print_number(pid);
         if control == PROCESS_KILL {
-            print("] killed\r\n");
+            println!("[{}] killed", pid);
         } else {
-            print("] terminated\r\n");
+            println!("[{}] terminated", pid);
         }
     }
 }
@@ -767,31 +699,31 @@ fn execute_command(line: &[u8], last_job: &mut Option<Job>) {
     }
 
     if background {
-        print("cannot run shell built-in in background\r\n");
+        println!("cannot run shell built-in in background");
         return;
     }
 
     match line {
         b"" => {}
         b"help" => {
-            print("echo <text>  ps  jobs  workers  yes  wait [pid]\r\n");
-            print("fg [pid]  bg [pid]  kill [-9|-KILL|-STOP|-CONT] <pid>\r\n");
-            print("append '&' to run an executable command in background\r\n");
-            print("clear  poweroff\r\n");
-            print("Ctrl-C cancels input or interrupts the foreground job\r\n");
-            print("Ctrl-Z stops a job; arrow keys edit input and history\r\n");
+            println!("echo <text>  ps  jobs  workers  yes  wait [pid]");
+            println!("fg [pid]  bg [pid]  kill [-9|-KILL|-STOP|-CONT] <pid>");
+            println!("append '&' to run an executable command in background");
+            println!("clear  poweroff");
+            println!("Ctrl-C cancels input or interrupts the foreground job");
+            println!("Ctrl-Z stops a job; arrow keys edit input and history");
         }
         b"ps" => command_ps(),
         b"jobs" => command_jobs(),
-        b"clear" => print("\x1b[2J\x1b[H"),
+        b"clear" => print!("\x1b[2J\x1b[H"),
         b"poweroff" | b"shutdown" => {
             let _ = syscall(SYS_SHUTDOWN, 0, 0);
         }
         _ if line.starts_with(b"echo ") => {
-            for byte in &line[5..] {
-                putchar(*byte);
-            }
-            print("\r\n");
+            let mut out = PrintBuffer::new();
+            out.push_bytes(&line[5..]).unwrap();
+            out.push_bytes(b"\n").unwrap();
+            out.flush();
         }
         b"wait" => command_wait(b"", last_job),
         _ if line.starts_with(b"wait ") => command_wait(&line[5..], last_job),
@@ -799,21 +731,21 @@ fn execute_command(line: &[u8], last_job: &mut Option<Job>) {
         _ if line.starts_with(b"fg ") => command_fg(&line[3..], last_job),
         b"bg" => command_bg(b"", last_job),
         _ if line.starts_with(b"bg ") => command_bg(&line[3..], last_job),
-        b"kill" => print("usage: kill [-9|-KILL|-STOP|-CONT] <pid>\r\n"),
+        b"kill" => println!("usage: kill [-9|-KILL|-STOP|-CONT] <pid>"),
         _ if line.starts_with(b"kill ") => command_kill(&line[5..], last_job),
-        _ => print("unknown command\r\n"),
+        _ => println!("unknown command"),
     }
 }
 
 fn shell() -> ! {
-    print("\r\nvertos user shell (no-MMU)\r\n");
-    print("type 'help' for commands\r\n");
+    println!("\nvertos user shell (no-MMU)");
+    println!("type 'help' for commands");
 
     let mut line = [0u8; LINE_MAX];
     let mut history = CommandHistory::new();
     let mut last_job = None;
     loop {
-        print("vertos> ");
+        print!("vertos> ");
         match read_line(&mut line, &history) {
             ReadLineResult::Line(length) => {
                 history.push(&line[..length]);
@@ -826,24 +758,17 @@ fn shell() -> ! {
 
 fn worker_process(worker: usize) -> ! {
     for step in 0..10 {
-        print("[worker ");
-        print_number(worker);
-        print("] step ");
-        print_number(step);
-        print("\r\n");
-        yield_process();
+        println!("[worker {}] step {}", worker, step);
+        for _ in 0..10000000 {
+            core::hint::spin_loop();
+        }
     }
-
-    let _ = syscall(SYS_EXIT, worker, 0);
-    loop {
-        core::hint::spin_loop();
-    }
+    exit(0);
 }
 
 fn yes_worker() -> ! {
     loop {
-        print("y\r\n");
-        yield_process();
+        println!("y");
     }
 }
 
@@ -860,9 +785,8 @@ extern "C" fn main(argument: usize) -> ! {
 
 #[panic_handler]
 fn panic(_info: &PanicInfo) -> ! {
-    print("user panic\r\n");
-    let _ = syscall(SYS_EXIT, usize::MAX, 0);
-    loop {
-        core::hint::spin_loop();
+    for &byte in b"user panic\n" {
+        putchar(byte);
     }
+    exit(usize::MAX);
 }

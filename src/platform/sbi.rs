@@ -56,3 +56,15 @@ pub fn shutdown(success: bool) -> ! {
         }
     }
 }
+
+pub fn set_timer(deadline: usize) -> Result<(), isize> {
+    const SBI_EXT_TIME: usize = 0x54494D45;
+    const SBI_EXT_TIME_SET_TIMER: usize = 0;
+
+    let (error, _) = sbi_call(SBI_EXT_TIME, SBI_EXT_TIME_SET_TIMER, deadline, 0, 0);
+
+    match error {
+        0 => Ok(()),
+        _ => Err(error),
+    }
+}

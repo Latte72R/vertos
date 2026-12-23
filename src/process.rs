@@ -523,6 +523,23 @@ pub fn process_info(slot: usize) -> Option<ProcessInfo> {
     })
 }
 
+pub fn current_user_stack_contains(start: usize, end: usize) -> bool {
+    let root = ROOT_PROCESS_MANAGER.lock();
+    let manager = root.as_ref().expect("process manager is not initialized");
+    let process = manager.processes[manager.current_index]
+        .as_ref()
+        .expect("current process is not initialized");
+
+    let Some(stack) = process.user_stack.as_ref() else {
+        return false;
+    };
+
+    let stack_start = stack.start_address();
+    let stack_end = stack_start + stack.size();
+
+    stack_start <= start && start <= end && end <= stack_end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -582,6 +599,90 @@ mod tests {
         assert!(kernel_end <= user_start || user_end <= kernel_start);
         assert_eq!(process.user_argument, 42);
         assert!(process.entry.is_none());
+    }
+
+    #[test_case]
+    fn current_user_stack_contains_only_the_callers_user_stack() {
+        let mut manager = ProcessManager::new();
+        manager.create_user_process(1).unwrap();
+        manager.create_user_process(2).unwrap();
+        manager.current_index = 2;
+
+        let current = manager.processes[manager.current_index].as_ref().unwrap();
+        let stack = current.user_stack.as_ref().unwrap();
+        let start = stack.start_address();
+        let end = start + stack.size();
+        let kernel = current.stack_start().unwrap();
+        let other = manager.processes[1].as_ref().unwrap();
+        let other_start = other.user_stack.as_ref().unwrap().start_address();
+
+        let previous = ROOT_PROCESS_MANAGER.lock().replace(manager);
+        assert!(current_user_stack_contains(start, end));
+        assert!(current_user_stack_contains(end - 1, end));
+        assert!(!current_user_stack_contains(kernel, kernel + 1));
+        assert!(!current_user_stack_contains(other_start, other_start + 1));
+        assert!(!current_user_stack_contains(start - 1, start + 1));
+        assert!(!current_user_stack_contains(end - 1, end + 1));
+        *ROOT_PROCESS_MANAGER.lock() = previous;
+    }
+
+    #[test_case]
+    fn timer_preempts_syscall_free_loops_and_restores_registers() {
+        use core::sync::atomic::{AtomicUsize, Ordering};
+
+        static TURN: AtomicUsize = AtomicUsize::new(0);
+
+        // Each process waits for its peer without yielding. Their stack addresses differ.
+        #[unsafe(naked)]
+        extern "C" fn guest(_turn: usize) -> ! {
+            core::arch::naked_asm!(
+                "la t1, {turn}",
+                "mv t0, sp",
+                "addi a1, sp, -8",
+                "addi s2, sp, -16",
+                "2:",
+                "ld t2, 0(t1)",
+                "bltz t2, 3f",
+                "bne t2, a0, 2b",
+                "bne t0, sp, 3f",
+                "addi t2, sp, -8",
+                "bne a1, t2, 3f",
+                "addi t2, sp, -16",
+                "bne s2, t2, 3f",
+                "addi t2, a0, 1",
+                "sd t2, 0(t1)",
+                "addi a0, a0, 2",
+                "li t2, 6",
+                "bltu a0, t2, 2b",
+                "li a0, 0",
+                "j 4f",
+                "3: li a0, 1",
+                "li t2, -1",
+                "sd t2, 0(t1)",
+                "4: li a7, 3", // SYS_EXIT
+                "ecall",
+                turn = sym TURN,
+            );
+        }
+
+        extern "C" fn start_guest() -> ! {
+            let (_, user_sp, turn, kernel_sp) = current_user_context();
+            // SAFETY: Bare mode maps the test code and both process-owned stacks.
+            unsafe { enter_user(guest as *const () as usize, user_sp, turn, kernel_sp) }
+        }
+
+        TURN.store(0, Ordering::Relaxed);
+        let mut manager = ProcessManager::new();
+        let pids = [0, 1].map(|turn| manager.create_user_process(turn).unwrap());
+        for process in manager.processes.iter_mut().flatten().skip(1) {
+            process.sp = initialize_stack(process.stack.as_mut().unwrap(), start_guest).unwrap();
+        }
+        *ROOT_PROCESS_MANAGER.lock() = Some(manager);
+        yield_process();
+        assert_eq!(TURN.load(Ordering::Relaxed), 6);
+        for pid in pids {
+            assert_eq!(try_wait_process(pid), Ok(WaitResult::Exited(0)));
+        }
     }
 
     #[test_case]

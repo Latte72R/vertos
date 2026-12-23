@@ -6,3 +6,5 @@ edition = "2024"
 [[bin]]
 name = "shell"
 path = "src/main.rs"
+test = false
+harness = false

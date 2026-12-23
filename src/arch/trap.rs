@@ -1,5 +1,7 @@
-use crate::arch::csr::{read_scause, read_stval, write_sscratch, write_stvec};
-use crate::error;
+use crate::arch::csr::{
+    SSTATUS_SPP, read_scause, read_sstatus, read_stval, write_sscratch, write_stvec,
+};
+use crate::arch::timer;
 use core::arch::global_asm;
 
 global_asm!(include_str!("../../boot/trap.S"));
@@ -66,20 +68,29 @@ extern "C" fn handle_trap(frame: &mut TrapFrame) {
     let stval = read_stval();
 
     const ENVIRONMENT_CALL_FROM_U_MODE: usize = 8;
-    if scause == ENVIRONMENT_CALL_FROM_U_MODE {
-        frame.sepc = frame.sepc.checked_add(4).expect("user sepc overflow");
-        crate::syscall::handle(frame);
-        return;
+    const SUPERVISOR_TIMER_INTERRUPT: usize = (1usize << 63) | 5;
+
+    match scause {
+        ENVIRONMENT_CALL_FROM_U_MODE => {
+            frame.sepc = frame.sepc.checked_add(4).expect("user sepc overflow");
+            crate::syscall::handle(frame);
+        }
+
+        SUPERVISOR_TIMER_INTERRUPT => {
+            let from_user = read_sstatus() & SSTATUS_SPP == 0;
+
+            timer::schedule_next_tick();
+
+            if from_user {
+                crate::process::yield_process();
+            }
+        }
+
+        _ => {
+            panic!(
+                "unexpected trap\n  scause = {:#x}\n  sepc   = {:#x}\n  stval  = {:#x}",
+                scause, frame.sepc, stval
+            );
+        }
     }
-
-    error!("trap occurred!");
-    error!("scause = {:#x}", scause);
-    error!("sepc   = {:#x}", frame.sepc);
-    error!("stval  = {:#x}", stval);
-
-    // just panic on any trap
-    panic!(
-        "unexpected trap: scause={:#x}, sepc={:#x}, stval={:#x}",
-        scause, frame.sepc, stval
-    );
 }
