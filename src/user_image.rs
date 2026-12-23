@@ -23,3 +23,26 @@ pub fn load() {
 pub const fn entry() -> usize {
     USER_ENTRY
 }
+
+pub fn contains(start: usize, end: usize) -> bool {
+    USER_ENTRY <= start && start <= end && end <= USER_ENTRY + USER_IMAGE.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test_case]
+    fn user_image_contains_valid_range() {
+        let start = USER_ENTRY;
+        let end = USER_ENTRY + USER_IMAGE.len();
+
+        assert!(contains(start, end));
+        assert!(contains(start, start + 1));
+        assert!(contains(end - 1, end));
+
+        assert!(!contains(start - 1, end));
+        assert!(!contains(start, end + 1));
+        assert!(!contains(end, start));
+    }
+}

@@ -10,6 +10,7 @@ const SYS_WAIT: usize = 5;
 const SYS_PROC_INFO: usize = 6;
 const SYS_SHUTDOWN: usize = 7;
 const SYS_PROCESS_CONTROL: usize = 8;
+const SYS_WRITE: usize = 9;
 
 const PROGRAM_WORKERS: usize = 1;
 const PROGRAM_YES: usize = 2;
@@ -22,6 +23,45 @@ const EXIT_SIGTERM: isize = 143;
 const EXIT_SIGINT: isize = 130;
 const EXIT_SIGKILL: isize = 137;
 const ERROR: usize = usize::MAX;
+const WRITE_MAX: usize = 256;
+
+fn is_valid_user_buffer(start: usize, end: usize) -> bool {
+    crate::user_image::contains(start, end) || process::current_user_stack_contains(start, end)
+}
+
+fn write(ptr: usize, len: usize) -> Option<usize> {
+    if len == 0 {
+        return Some(0);
+    }
+
+    if len > WRITE_MAX {
+        return None;
+    }
+
+    // ユーザーバッファの検証
+    let end = ptr.checked_add(len)?;
+    if !is_valid_user_buffer(ptr, end) {
+        return None;
+    }
+
+    for addr in ptr..end {
+        let byte: usize;
+
+        // SAFETY: ユーザー領域内のアドレスであることを検証済み。
+        unsafe {
+            core::arch::asm!(
+                "lbu {byte}, 0({addr})",
+                byte = out(reg) byte,
+                addr = in(reg) addr,
+                options(readonly, nostack),
+            );
+        }
+
+        crate::platform::putchar(byte as u8);
+    }
+
+    Some(len)
+}
 
 pub fn handle(frame: &mut TrapFrame) {
     // a0: 第1引数, 戻り値
@@ -96,6 +136,9 @@ pub fn handle(frame: &mut TrapFrame) {
             frame.a0 = control
                 .and_then(|control| process::control_process(frame.a0, control).ok())
                 .map_or(ERROR, |()| 0);
+        }
+        SYS_WRITE => {
+            frame.a0 = write(frame.a0, frame.a1).unwrap_or(ERROR);
         }
         _ => frame.a0 = ERROR,
     }

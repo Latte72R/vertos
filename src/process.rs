@@ -523,6 +523,23 @@ pub fn process_info(slot: usize) -> Option<ProcessInfo> {
     })
 }
 
+pub fn current_user_stack_contains(start: usize, end: usize) -> bool {
+    let root = ROOT_PROCESS_MANAGER.lock();
+    let manager = root.as_ref().expect("process manager is not initialized");
+    let process = manager.processes[manager.current_index]
+        .as_ref()
+        .expect("current process is not initialized");
+
+    let Some(stack) = process.user_stack.as_ref() else {
+        return false;
+    };
+
+    let stack_start = stack.start_address();
+    let stack_end = stack_start + stack.size();
+
+    stack_start <= start && start <= end && end <= stack_end
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
