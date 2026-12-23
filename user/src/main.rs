@@ -756,10 +756,23 @@ fn shell() -> ! {
     }
 }
 
+#[inline]
+fn read_time() -> usize {
+    let value: usize;
+    unsafe {
+        asm!("rdtime {value}", value = out(reg) value);
+    }
+    value
+}
+
 fn worker_process(worker: usize) -> ! {
+    const WORKER_DELAY_TICKS: usize = 100_000;
+
     for step in 0..10 {
         println!("[worker {}] step {}", worker, step);
-        for _ in 0..10000000 {
+
+        let start = read_time();
+        while read_time().wrapping_sub(start) < WORKER_DELAY_TICKS {
             core::hint::spin_loop();
         }
     }
