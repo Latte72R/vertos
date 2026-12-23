@@ -6,6 +6,8 @@ import subprocess
 import sys
 import time
 
+YES_OUTPUT = b"y\r\ny\r\n"
+
 
 class ShellTest:
     def __init__(self, kernel: str) -> None:
@@ -17,11 +19,13 @@ class ShellTest:
             stderr=subprocess.STDOUT,
         )
 
-    def read_until(self, expected: bytes, timeout: float = 10.0) -> None:
+    def read_until(self, expected: bytes, start: int = 0, timeout: float = 10.0) -> int:
         assert self.process.stdout is not None
         deadline = time.monotonic() + timeout
 
-        while expected not in self.output:
+        while (index := self.output.find(expected, start)) == -1:
+            # A match may straddle two reads.
+            start = max(start, len(self.output) - len(expected) + 1)
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 raise TimeoutError(f"did not receive {expected!r}")
@@ -32,36 +36,24 @@ class ShellTest:
 
             chunk = os.read(self.process.stdout.fileno(), 4096)
             if not chunk:
-                raise RuntimeError(
-                    f"QEMU exited with {self.process.poll()} before {expected!r}"
-                )
+                raise RuntimeError(f"QEMU exited with {self.process.poll()} before {expected!r}")
             self.output.extend(chunk)
+        return index + len(expected)
 
-    def command(self, command: str, expected: bytes) -> None:
-        self.send(command.encode("ascii") + b"\r", expected)
+    def command(self, command: str, expected: bytes, *following: bytes) -> None:
+        self.send(command.encode("ascii") + b"\r", expected, *following)
 
-    def send(self, data: bytes, expected: bytes) -> None:
+    def send(self, data: bytes, expected: bytes, *following: bytes) -> None:
         assert self.process.stdin is not None
         start = len(self.output)
         self.process.stdin.write(data)
         self.process.stdin.flush()
 
-        deadline = time.monotonic() + 10.0
-        while expected not in self.output[start:]:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError(f"input {data!r} did not produce {expected!r}")
-            self.read_more(remaining)
-
-    def read_more(self, timeout: float) -> None:
-        assert self.process.stdout is not None
-        ready, _, _ = select.select([self.process.stdout], [], [], timeout)
-        if not ready:
-            return
-        chunk = os.read(self.process.stdout.fileno(), 4096)
-        if not chunk:
-            raise RuntimeError(f"QEMU exited unexpectedly with {self.process.poll()}")
-        self.output.extend(chunk)
+        for marker in (expected, *following):
+            try:
+                start = self.read_until(marker, start=start)
+            except TimeoutError as error:
+                raise TimeoutError(f"input {data!r} did not produce {marker!r}") from error
 
     def finish(self) -> None:
         assert self.process.stdin is not None
@@ -78,6 +70,7 @@ class ShellTest:
                 self.process.wait(timeout=2.0)
             except subprocess.TimeoutExpired:
                 self.process.kill()
+                self.process.wait()
 
 
 def main() -> int:
@@ -107,29 +100,29 @@ def main() -> int:
         test.command("ps &", b"cannot run shell built-in in background\r\nvertos> ")
         start = len(test.output)
         test.command("workers", b"vertos> ")
-        lines = test.output[start:].splitlines()
+        lines = bytes(test.output[start:]).splitlines()
         for worker in (1, 2):
             if f"[{worker + 1}] exited 0".encode() not in lines:
                 raise RuntimeError(f"worker {worker} did not exit normally")
             for step in range(10):
                 if lines.count(f"[worker {worker}] step {step}".encode()) != 1:
                     raise RuntimeError(f"invalid output for worker {worker} step {step}")
-        test.command("yes", b"[4] running yes")
+        test.command("yes", b"[4] running yes", YES_OUTPUT)
         test.send(b"\x1a", b"[4] stopped\r\nvertos> ")
         test.command("jobs", b"[4] stopped")
-        test.command("bg", b"[4] running")
-        test.command("fg", b"[4] foreground")
+        test.command("bg", b"[4] running", YES_OUTPUT)
+        test.command("fg", b"[4] foreground", YES_OUTPUT)
         test.send(b"\x03", b"[4] interrupted\r\nvertos> ")
         test.command("jobs", b"no jobs")
-        test.command("yes", b"[5] running yes")
+        test.command("yes", b"[5] running yes", YES_OUTPUT)
         test.send(b"\x1a", b"[5] stopped\r\nvertos> ")
         test.command("kill 5", b"[5] terminated")
-        test.command("yes &", b"[6] running yes")
+        test.command("yes &", b"[6] running yes", YES_OUTPUT)
         test.command("kill -STOP 6", b"[6] stopped")
         test.command("kill -9 6", b"[6] killed")
-        test.command("yes &", b"[7] running yes")
+        test.command("yes &", b"[7] running yes", YES_OUTPUT)
         test.command("kill -STOP 7", b"[7] stopped")
-        test.command("kill -CONT 7", b"[7] running")
+        test.command("kill -CONT 7", b"[7] running", YES_OUTPUT)
         test.command("kill -KILL 7", b"[7] killed\r\nvertos> ")
         start = len(test.output)
         test.command("workers &", b"vertos> ")
@@ -141,9 +134,20 @@ def main() -> int:
             if status not in test.output[start:]:
                 raise RuntimeError(f"wait missed {status!r}")
         test.command("echo hello", b"echo hello\r\nhello\r\nvertos> ")
+
+        # Ctrl+C must only interrupt the foreground job.
+        test.command("yes", b"[10] running yes", YES_OUTPUT)
+        test.send(b"\x1a", b"[10] stopped\r\nvertos> ")
+        test.command("bg", b"[10] running", YES_OUTPUT)
+        test.command("yes", b"[11] running yes")
+        test.send(b"\x03", b"[11] interrupted", YES_OUTPUT)
+        test.command("jobs", b"[10] running")
+        test.command("fg 10", b"[10] foreground", YES_OUTPUT)
+        test.send(b"\x03", b"[10] interrupted\r\nvertos> ")
+        test.command("jobs", b"no jobs\r\nvertos> ")
         test.finish()
     except Exception as error:
-        print(test.output.decode("utf-8", errors="replace"), file=sys.stderr)
+        print(test.output[-4096:].decode("utf-8", errors="replace"), file=sys.stderr)
         print(f"FAIL: {error}", file=sys.stderr)
         return 1
     finally:

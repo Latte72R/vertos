@@ -143,3 +143,32 @@ pub fn handle(frame: &mut TrapFrame) {
         _ => frame.a0 = ERROR,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test_case]
+    fn write_accepts_empty_buffer() {
+        assert_eq!(write(0, 0), Some(0));
+    }
+
+    #[test_case]
+    fn write_rejects_oversized_buffer() {
+        assert_eq!(write(crate::user_image::entry(), WRITE_MAX + 1), None);
+    }
+
+    #[test_case]
+    fn write_rejects_invalid_address() {
+        assert_eq!(write(0, 1), None);
+        assert_eq!(write(usize::MAX, 1), None);
+        assert_eq!(write(0x8020_0000, 1), None);
+    }
+
+    #[test_case]
+    fn write_rejects_buffer_crossing_user_image_boundary() {
+        let start = crate::user_image::entry();
+
+        assert_eq!(write(start - 1, 2), None);
+    }
+}
