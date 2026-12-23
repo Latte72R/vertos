@@ -131,6 +131,15 @@ pub fn read_sstatus() -> usize {
 pub const SSTATUS_SPP: usize = 1 << 8;
 
 #[inline]
+pub fn enable_user_time() {
+    const SCOUNTEREN_TM: usize = 1 << 1;
+
+    unsafe {
+        core::arch::asm!("csrs scounteren, {mask}", mask = in(reg) SCOUNTEREN_TM);
+    }
+}
+
+#[inline]
 pub fn enable_timer_interrupt() {
     const SIE_STIE: usize = 1 << 5;
 
