@@ -488,11 +488,12 @@ fn start_job(
     }
 
     let pid = pid as usize;
-    println!("[{}] running {}", pid, name);
     let job = Job::single(pid);
     *last_job = Some(job);
 
-    if !background {
+    if background {
+        println!("[{}] running {}", pid, name);
+    } else {
         foreground(job, last_job);
     }
 }
@@ -513,10 +514,11 @@ fn start_workers(background: bool, last_job: &mut Option<Job>) {
     }
 
     let job = Job::pair(first as usize, second as usize);
-    print_job(job, "running workers");
     *last_job = Some(job);
 
-    if !background {
+    if background {
+        print_job(job, "running workers");
+    } else {
         foreground(job, last_job);
     }
 }

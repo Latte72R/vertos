@@ -101,20 +101,25 @@ def main() -> int:
         start = len(test.output)
         test.command("workers", b"vertos> ")
         lines = bytes(test.output[start:]).splitlines()
+        if b"running workers" in test.output[start:]:
+            raise RuntimeError("foreground workers printed a startup notification")
         for worker in (1, 2):
             if f"[{worker + 1}] exited 0".encode() not in lines:
                 raise RuntimeError(f"worker {worker} did not exit normally")
             for step in range(10):
                 if lines.count(f"[worker {worker}] step {step}".encode()) != 1:
                     raise RuntimeError(f"invalid output for worker {worker} step {step}")
-        test.command("yes", b"[4] running yes", YES_OUTPUT)
+        start = len(test.output)
+        test.command("yes", YES_OUTPUT)
         test.send(b"\x1a", b"[4] stopped\r\nvertos> ")
+        if b"running yes" in test.output[start:]:
+            raise RuntimeError("foreground yes printed a startup notification")
         test.command("jobs", b"[4] stopped")
         test.command("bg", b"[4] running", YES_OUTPUT)
         test.command("fg", b"[4] foreground", YES_OUTPUT)
         test.send(b"\x03", b"[4] interrupted\r\nvertos> ")
         test.command("jobs", b"no jobs")
-        test.command("yes", b"[5] running yes", YES_OUTPUT)
+        test.command("yes", YES_OUTPUT)
         test.send(b"\x1a", b"[5] stopped\r\nvertos> ")
         test.command("kill 5", b"[5] terminated")
         test.command("yes &", b"[6] running yes", YES_OUTPUT)
@@ -136,11 +141,11 @@ def main() -> int:
         test.command("echo hello", b"echo hello\r\nhello\r\nvertos> ")
 
         # Ctrl+C must only interrupt the foreground job.
-        test.command("yes", b"[10] running yes", YES_OUTPUT)
+        test.command("yes", YES_OUTPUT)
         test.send(b"\x1a", b"[10] stopped\r\nvertos> ")
         test.command("bg", b"[10] running", YES_OUTPUT)
-        test.command("yes", b"[11] running yes")
-        test.send(b"\x03", b"[11] interrupted", YES_OUTPUT)
+        # PID 10 already prints y, so queue Ctrl+C immediately after the command.
+        test.send(b"yes\r\x03", b"[11] interrupted", YES_OUTPUT)
         test.command("jobs", b"[10] running")
         test.command("fg 10", b"[10] foreground", YES_OUTPUT)
         test.send(b"\x03", b"[10] interrupted\r\nvertos> ")
