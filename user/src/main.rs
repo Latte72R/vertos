@@ -258,7 +258,6 @@ fn wait_for_input() -> u8 {
         if let Some(ch) = getchar() {
             return ch;
         }
-        yield_process();
     }
 }
 
@@ -519,7 +518,6 @@ fn foreground(job: Job, last_job: &mut Option<Job>) {
             }
             _ => {}
         }
-        yield_process();
     }
 }
 
@@ -831,7 +829,9 @@ fn worker_process(worker: usize) -> ! {
         print("] step ");
         print_number(step);
         print("\r\n");
-        yield_process();
+        for _ in 0..1000000 {
+            core::hint::spin_loop();
+        }
     }
 
     let _ = syscall(SYS_EXIT, worker, 0);
@@ -843,7 +843,6 @@ fn worker_process(worker: usize) -> ! {
 fn yes_worker() -> ! {
     loop {
         print("y\r\n");
-        yield_process();
     }
 }
 
