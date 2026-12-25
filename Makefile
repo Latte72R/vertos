@@ -13,9 +13,9 @@ USER_RUSTFLAGS := -C link-arg=-T$(USER_LINKER_SCRIPT) -C relocation-model=static
 OBJCOPY ?= llvm-objcopy
 
 KERNEL_SOURCES := Makefile .cargo/config.toml Cargo.toml Cargo.lock rust-toolchain.toml $(LINKER_SCRIPT) \
-	$(wildcard src/*.rs src/arch/*.rs src/memory/*.rs src/platform/*.rs boot/*.S)
+	$(shell find src -type f -name '*.rs') $(wildcard boot/*.S)
 USER_SOURCES := Makefile .cargo/config.toml rust-toolchain.toml Cargo.toml Cargo.lock user/Cargo.toml $(USER_LINKER_SCRIPT) \
-	$(wildcard user/src/*.rs user/boot/*.S)
+	$(shell find user/src -type f -name '*.rs') $(wildcard user/boot/*.S)
 
 .DEFAULT_GOAL := help
 
